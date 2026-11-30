@@ -202,7 +202,62 @@ struct Mensaje: Identifiable, Equatable {
     var citaWamid: String = ""
     var reenviado: Bool = false
 
+    /// La ubicación que compartió el contacto, si este mensaje es una.
+    var ubicacion: UbicacionCompartida?
+
     var esMedia: Bool { !imagen.isEmpty || !video.isEmpty || !documento.isEmpty || !audio.isEmpty }
+}
+
+/// Un punto del mapa que alguien mandó por WhatsApp.
+///
+/// Port de `src/lib/chat/ubicacion.ts`. El ERP guarda el mensaje con el texto
+/// `[ubicación]` y las coordenadas quedan en el sobre crudo: sin leerlas, el
+/// globo decía literalmente "[ubicación]" y no había forma de saber dónde era.
+struct UbicacionCompartida: Equatable {
+    var lat: Double
+    var lng: Double
+    var nombre: String
+    var direccion: String
+
+    /// Lo que se lee en el globo. El nombre del lugar si WhatsApp lo mandó, si
+    /// no la dirección, y si no vino ninguno, las coordenadas: son feas pero
+    /// son el dato, y con ellas se llega igual.
+    var titulo: String {
+        if !nombre.isEmpty { return nombre }
+        if !direccion.isEmpty { return direccion }
+        return String(format: "%.5f, %.5f", lat, lng)
+    }
+
+    /// El pie, cuando hay nombre y dirección y no son lo mismo.
+    var detalle: String {
+        (!nombre.isEmpty && !direccion.isEmpty && nombre != direccion) ? direccion : ""
+    }
+
+    var mapa: URL? {
+        URL(string: "https://www.google.com/maps/search/?api=1&query=\(lat),\(lng)")
+    }
+
+    /// Las coordenadas del sobre, vengan de Meta o del puente del QR: una las
+    /// mete en `whatsappInboundMessage.location` y la otra en `location`.
+    static func delSobre(_ crudo: [String: Any]) -> UbicacionCompartida? {
+        let raiz = (crudo["whatsappInboundMessage"] as? [String: Any])
+            ?? (crudo["whatsappMessage"] as? [String: Any])
+            ?? crudo
+        guard let o = raiz["location"] as? [String: Any] else { return nil }
+        func num(_ v: Any?) -> Double? {
+            if let d = v as? Double { return d }
+            if let n = v as? NSNumber { return n.doubleValue }
+            if let t = v as? String { return Double(t) }
+            return nil
+        }
+        guard let lat = num(o["latitude"]), let lng = num(o["longitude"]),
+              lat.isFinite, lng.isFinite, !(lat == 0 && lng == 0)
+        else { return nil }
+        return UbicacionCompartida(
+            lat: lat, lng: lng,
+            nombre: (o["name"] as? String ?? "").trimmingCharacters(in: .whitespaces),
+            direccion: (o["address"] as? String ?? "").trimmingCharacters(in: .whitespaces))
+    }
 }
 
 struct FichaContacto {
@@ -1518,6 +1573,13 @@ enum RepoERP {
         if tipo.contains("revoke")
             || contenido.trimmingCharacters(in: .whitespacesAndNewlines) == "[revoke]" {
             base.texto = "Se eliminó un mensaje"
+        } else if tipo.contains("location") || contenido.trimmingCharacters(in: .whitespacesAndNewlines) == "[ubicación]" {
+            // El texto guardado es el marcador "[ubicación]"; lo que importa
+            // está en el sobre. Si el sobre no trae las coordenadas —puentes
+            // viejos del QR— queda al menos una palabra legible en vez del
+            // marcador con corchetes.
+            base.ubicacion = UbicacionCompartida.delSobre(crudo)
+            if base.ubicacion == nil { base.texto = "Ubicación" }
         } else if tipo.contains("sticker") {
             if let url { base.imagen = url; base.sticker = " " }
             else { base.sticker = contenido.count <= 4 && !contenido.isEmpty ? contenido : "" }

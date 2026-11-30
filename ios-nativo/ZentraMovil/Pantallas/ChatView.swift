@@ -140,7 +140,7 @@ struct ChatView: View {
                         // Toda la conversación al portapapeles, por si hay que
                         // pegarla en un correo o en el ERP.
                         UIPasteboard.general.string = msgs.map {
-                            "\($0.mio ? "Yo" : chat.nombre) (\($0.hora)): \($0.texto.isEmpty ? $0.epigrafe : $0.texto)"
+                            "\($0.mio ? "Yo" : chat.nombre) (\($0.hora)): \(Self.paraCopiar($0))"
                         }.joined(separator: "\n")
                     } label: {
                         Label("Copiar conversación", systemImage: "doc.on.doc")
@@ -387,6 +387,8 @@ struct ChatView: View {
                     }
                 } else if !m.documento.isEmpty {
                     documento(m)
+                } else if let u = m.ubicacion {
+                    mapa(u, mio: m.mio)
                 } else if !m.sticker.isEmpty {
                     // Un sticker que llegó sin imagen: se dice que lo era, con
                     // el símbolo del sistema en vez de una carita de relleno.
@@ -456,7 +458,7 @@ struct ChatView: View {
                 Button { citando = m } label: { Label("Responder", systemImage: "arrowshape.turn.up.left") }
                 Button { reaccionando = m } label: { Label("Reaccionar", systemImage: "face.smiling") }
                 Button {
-                    UIPasteboard.general.string = m.texto.isEmpty ? m.epigrafe : m.texto
+                    UIPasteboard.general.string = Self.paraCopiar(m)
                 } label: { Label("Copiar", systemImage: "doc.on.doc") }
             }
 
@@ -538,6 +540,44 @@ struct ChatView: View {
     /// Antes era la palabra "Documento" y nada más, sin forma de abrirlo: no
     /// se sabía si era el presupuesto o el catálogo, y para verlo había que ir
     /// a la computadora.
+    /// La ubicación que mandó el contacto.
+    ///
+    /// Antes el globo decía "[ubicación]" con corchetes: el ERP guarda ese
+    /// marcador como texto y las coordenadas quedan en el sobre. Acá se dibuja
+    /// como lo que es —un lugar al que se puede ir— y al tocarlo abre el mapa.
+    private func mapa(_ u: UbicacionCompartida, mio: Bool) -> some View {
+        let contenido = HStack(spacing: 9) {
+            Image(systemName: "mappin.circle.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(mio ? .white.opacity(0.9) : C.naranja)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(u.titulo)
+                    .font(Tipo.barlow(.semibold, 13.5))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(u.detalle.isEmpty ? "Ver en el mapa" : u.detalle)
+                    .font(Tipo.barlow(.regular, 10.5))
+                    .foregroundStyle(mio ? .white.opacity(0.7) : t.ink3)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up.right.square")
+                .font(.system(size: 16))
+                .foregroundStyle(mio ? .white.opacity(0.75) : t.ink3)
+        }
+        .foregroundStyle(mio ? .white : t.ink)
+        .frame(width: 210)
+
+        return Group {
+            if let destino = u.mapa {
+                Link(destination: destino) { contenido }
+            } else {
+                contenido
+            }
+        }
+    }
+
     @ViewBuilder
     private func documento(_ m: Mensaje) -> some View {
         let nombre = [m.archivo, m.epigrafe].first { !$0.isEmpty } ?? "Documento"
@@ -856,6 +896,25 @@ struct ChatView: View {
 
     private var puedeEnviar: Bool {
         !enviando && !texto.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Qué se copia de un mensaje.
+    ///
+    /// El texto, o el pie si es una foto con pie. Una ubicación no tiene ni
+    /// uno ni otro —el lugar vive en las coordenadas—, así que copiaba la nada:
+    /// se tocaba "Copiar" y el portapapeles quedaba vacío. Ahora copia el
+    /// enlace del mapa, que es lo que sirve para pegarlo en un mensaje, en el
+    /// ERP o en el navegador.
+    static func paraCopiar(_ m: Mensaje) -> String {
+        if let u = m.ubicacion {
+            let donde = [u.nombre, u.direccion].filter { !$0.isEmpty }.joined(separator: " — ")
+            let enlace = u.mapa?.absoluteString ?? "\(u.lat),\(u.lng)"
+            return donde.isEmpty ? enlace : "\(donde)\n\(enlace)"
+        }
+        if !m.texto.isEmpty { return m.texto }
+        if !m.epigrafe.isEmpty { return m.epigrafe }
+        // Un adjunto sin pie: se copia su enlace, que es lo único que hay.
+        return [m.imagen, m.video, m.documento, m.audio].first { !$0.isEmpty } ?? ""
     }
 
     /// `595982246781` → `+595 982 246 781`. Un número pegado es ilegible de un
