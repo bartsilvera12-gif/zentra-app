@@ -1083,6 +1083,33 @@ enum RepoERP {
                      red: noVacio(d["red"]) ?? "no_identificado")
     }
 
+    /// Los marcadores que el ERP guarda como texto cuando llega un adjunto sin
+    /// pie: `[imagen]`, `[audio]`, `[video]`, `[sticker]`, `[ubicación]` y
+    /// `[documento] nombre.pdf`.
+    ///
+    /// No son texto del mensaje: son la forma que tiene el ERP de dejar algo
+    /// escrito en el renglón del inbox cuando no hay nada que escribir. La app
+    /// los mostraba crudos, con corchetes y todo, debajo de la foto que ya se
+    /// veía. Acá se traducen: vacío donde el globo ya dibuja el adjunto, y una
+    /// palabra legible donde lo único que hay es el renglón —la cita de un
+    /// mensaje, por ejemplo—.
+    ///
+    /// Nombres en español porque así los escribe el ERP, en los dos webhooks.
+    static func sinMarcador(_ texto: String, paraCita: Bool = false) -> String {
+        let t = texto.trimmingCharacters(in: .whitespacesAndNewlines)
+        let palabras = ["[imagen]": "Foto", "[video]": "Video", "[audio]": "Audio",
+                        "[sticker]": "Sticker", "[ubicación]": "Ubicación"]
+        if let p = palabras[t.lowercased()] { return paraCita ? p : "" }
+        // `[documento] contrato.pdf`: el nombre sí sirve, el marcador no.
+        if t.lowercased().hasPrefix("[documento]") {
+            let nombre = String(t.dropFirst("[documento]".count))
+                .trimmingCharacters(in: .whitespaces)
+            if paraCita { return nombre.isEmpty ? "Documento" : nombre }
+            return nombre
+        }
+        return texto
+    }
+
     /// El pie de una foto, de un video o de un audio, sacado del contenido.
     ///
     /// Cuando hay archivo, el ERP guarda el contenido así:
@@ -1538,7 +1565,7 @@ enum RepoERP {
 
         var base = Mensaje(mio: mio, texto: "", hora: hora(m["created_at"]),
                            fecha: fecha(m["created_at"]), tick: "")
-        base.wamid = noVacio(m["wa_message_id"]) ?? ""
+        base.wamid = wamidReal(m, crudo)
         base.id = identidad(m, base)
         if let c = cita(crudo) {
             base.citaTexto = c.texto
@@ -1563,8 +1590,9 @@ enum RepoERP {
 
         let contenido = noVacio(m["content"]) ?? ""
         let url = urlDeMedia(crudo) ?? urlEnTexto(contenido)
-        let epigrafe = noVacio((crudo["caption"]))
-            ?? (url == nil ? contenido : pieDeContenido(contenido))
+        let epigrafe = sinMarcador(
+            noVacio((crudo["caption"]))
+                ?? (url == nil ? contenido : pieDeContenido(contenido)))
 
         // "Eliminar para todos" no borra nada acá: WhatsApp avisa que el
         // mensaje se eliminó y el ERP lo guarda como una fila más, de tipo
@@ -1618,9 +1646,33 @@ enum RepoERP {
     /// tampoco —no debería pasar—, lo que no cambia: de quién es, la hora, y
     /// el principio de lo que dice. Nunca algo al azar: un id al azar hace que
     /// el mensaje parezca otro cada vez que se lee.
+    /// El id del mensaje **en WhatsApp**, que es el que hay que mandar para
+    /// citarlo.
+    ///
+    /// No siempre es `wa_message_id`. Cuando el mensaje sale por YCloud, el
+    /// proveedor contesta antes de tener el wamid y el ERP guarda ahí su id
+    /// interno, que no es un id de WhatsApp. El wamid de verdad llega después,
+    /// por el webhook de estado, y el ERP lo deja en `raw_payload.neura_wamid`.
+    ///
+    /// Citando con el id interno, WhatsApp dibuja la cita pero tocarla no
+    /// lleva a ningún lado: ese id no corresponde a ningún mensaje en el
+    /// teléfono del cliente. Era el "no me direcciona al audio".
+    ///
+    /// El del ERP primero, el otro de respaldo: los mensajes que entran y los
+    /// que salen por el puente del QR traen el wamid bueno en `wa_message_id`.
+    private static func wamidReal(_ m: [String: Any], _ crudo: [String: Any]) -> String {
+        if let bueno = noVacio(crudo["neura_wamid"]) { return bueno }
+        return noVacio(m["wa_message_id"]) ?? ""
+    }
+
     private static func identidad(_ m: [String: Any], _ base: Mensaje) -> String {
-        if !base.wamid.isEmpty { return "w:" + base.wamid }
+        // La fila primero y el wamid después, al revés de como estaba. El
+        // wamid de un mensaje que acabamos de mandar cambia cuando llega el
+        // estado —del id interno al real—, y con él cambiaba la identidad del
+        // globo: SwiftUI lo daba por otro mensaje y lo rehacía. La fila no
+        // cambia nunca.
         if let fila = noVacio(m["id"]) { return "f:" + fila }
+        if !base.wamid.isEmpty { return "w:" + base.wamid }
         let cuerpo = base.texto.isEmpty ? base.epigrafe : base.texto
         return "x:\(base.mio):\(base.hora):\(cuerpo.prefix(40))"
     }
@@ -1634,7 +1686,12 @@ enum RepoERP {
             ?? (crudo["context"] as? [String: Any])
             ?? (crudo["quoted"] as? [String: Any])
         guard let ctx else { return nil }
-        let texto = noVacio(ctx["preview"]) ?? noVacio(ctx["body"]) ?? noVacio(ctx["text"]) ?? ""
+        let crudoTexto = noVacio(ctx["preview"]) ?? noVacio(ctx["body"])
+            ?? noVacio(ctx["text"]) ?? ""
+        // En la cita el marcador sí se reemplaza por una palabra: ahí no hay
+        // globo que dibuje el adjunto, y "Foto" dice lo que "[imagen]" quería
+        // decir.
+        let texto = sinMarcador(crudoTexto, paraCita: true)
         guard !texto.isEmpty else { return nil }
         return (texto, (ctx["from_me"] as? Bool) ?? false, wamidCitado(ctx))
     }
