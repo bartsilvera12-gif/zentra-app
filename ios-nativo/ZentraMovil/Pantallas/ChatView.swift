@@ -57,14 +57,31 @@ struct ChatView: View {
 
     private let emojis = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
 
-    /// Los que coinciden con la búsqueda. Sin búsqueda, todos.
-    private var visibles: [Mensaje] {
+    /// Los mensajes que se dibujan: **todos, siempre**.
+    ///
+    /// Antes buscar escondía el resto de la conversación y dejaba sólo las
+    /// coincidencias sueltas, sin lo de antes ni lo de después. Un mensaje de
+    /// chat se entiende por lo que lo rodea: "sí, dale" no dice nada fuera de
+    /// su lugar. Ahora la búsqueda no saca nada de la vista — lleva hasta cada
+    /// coincidencia, como en WhatsApp.
+    private var visibles: [Mensaje] { msgs }
+
+    /// Los mensajes que contienen lo buscado, del más viejo al más nuevo.
+    private var coincidencias: [String] {
         let q = busqueda.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return msgs }
+        guard !q.isEmpty else { return [] }
         return msgs.filter {
             $0.texto.lowercased().contains(q) || $0.epigrafe.lowercased().contains(q)
                 || $0.citaTexto.lowercased().contains(q)
-        }
+        }.map(\.id)
+    }
+
+    /// En cuál de las coincidencias estamos parados.
+    @State private var indice = 0
+
+    /// El id de la coincidencia actual, para pintarla distinto de las demás.
+    private var actual: String? {
+        coincidencias.indices.contains(indice) ? coincidencias[indice] : nil
     }
 
     var body: some View {
@@ -87,7 +104,13 @@ struct ChatView: View {
             }
 
             if let citando { barraCita(citando) }
-            barra
+            // Buscando, abajo van las flechas y no el campo de escribir:
+            // durante una búsqueda nadie escribe, y el pulgar ya está abajo.
+            if buscando, !busqueda.trimmingCharacters(in: .whitespaces).isEmpty {
+                barraDeBusqueda
+            } else {
+                barra
+            }
         }
         .background(t.bg)
         // Citar es el paso previo a escribir: el teclado sube solo. El panel de
@@ -147,6 +170,10 @@ struct ChatView: View {
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
             }
+        }
+        .onChange(of: busqueda) { _, _ in reubicar() }
+        .onChange(of: buscando) { _, abierto in
+            if !abierto { busqueda = ""; indice = 0; destacado = nil }
         }
         .searchable(text: $busqueda, isPresented: $buscando,
                     prompt: "Buscar en esta conversación")
@@ -217,14 +244,62 @@ struct ChatView: View {
         }
     }
 
+    /// "3 de 12" y las dos flechas para ir y volver entre las coincidencias.
+    ///
+    /// Va abajo, donde en reposo está el campo de escribir, y lo reemplaza
+    /// mientras se busca. Estuvo arriba un rato y era incómodo: el pulgar está
+    /// abajo, y encima del teclado hay que cruzar la pantalla entera para dar
+    /// un paso. Durante una búsqueda nadie escribe, así que el lugar sobra.
+    private var barraDeBusqueda: some View {
+        HStack(spacing: 18) {
+            Text(coincidencias.isEmpty
+                 ? "Sin resultados"
+                 : "\(indice + 1) de \(coincidencias.count)")
+                .font(Tipo.barlow(.semibold, 13))
+                .foregroundStyle(coincidencias.isEmpty ? t.ink3 : t.ink)
+                .contentTransition(.numericText())
+            Spacer(minLength: 0)
+            // Arriba es hacia atrás en el tiempo, que es como se lee un chat
+            // cuando uno busca algo: lo más nuevo ya lo tiene a la vista.
+            Button { mover(-1) } label: { Image(systemName: "chevron.up") }
+                .disabled(indice <= 0)
+            Button { mover(1) } label: { Image(systemName: "chevron.down") }
+                .disabled(indice >= coincidencias.count - 1)
+        }
+        .font(.system(size: 15, weight: .semibold))
+        .buttonStyle(.plain)
+        .tint(C.cian)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(t.card)
+        .overlay(alignment: .bottom) { Rectangle().fill(t.border).frame(height: 0.5) }
+        .animation(.snappy(duration: 0.2), value: indice)
+        .animation(.snappy(duration: 0.2), value: coincidencias.count)
+    }
+
+    /// Salta a la coincidencia siguiente o a la anterior.
+    private func mover(_ paso: Int) {
+        let n = indice + paso
+        guard coincidencias.indices.contains(n) else { return }
+        indice = n
+        saltarA = coincidencias[n]
+    }
+
+    /// Al cambiar lo buscado, se arranca en la coincidencia **más reciente** y
+    /// se salta hasta ella. Es lo que uno busca casi siempre: la última vez que
+    /// se habló de eso.
+    private func reubicar() {
+        guard !coincidencias.isEmpty else { indice = 0; return }
+        indice = coincidencias.count - 1
+        saltarA = coincidencias[indice]
+    }
+
     private var lista: some View {
         ScrollViewReader { sc in
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if visibles.isEmpty {
-                        Aviso(texto: busqueda.isEmpty
-                                ? "No hay mensajes en esta conversación."
-                                : "Ningún mensaje contiene “\(busqueda)”.",
+                        Aviso(texto: "No hay mensajes en esta conversación.",
                               bg: t.card, ink: t.ink2).padding(.top, 20)
                     }
                     ForEach(Array(visibles.enumerated()), id: \.element.id) { i, m in
@@ -252,6 +327,12 @@ struct ChatView: View {
                 saltarA = nil
                 withAnimation { sc.scrollTo(id, anchor: .center) }
                 destacado = id
+                // Saltando a una cita el resaltado es un parpadeo: señala a
+                // dónde se fue la lista y se apaga. Buscando no: la
+                // coincidencia donde uno está parado tiene que quedar marcada
+                // mientras se mueve con las flechas, o cada salto deja la
+                // pantalla llena de mensajes parecidos sin saber cuál era.
+                guard !buscando else { return }
                 Task {
                     try? await Task.sleep(for: .seconds(1.6))
                     withAnimation { destacado = nil }
@@ -448,7 +529,11 @@ struct ChatView: View {
             // Al llegar desde una cita, un destello: marca cuál de todos era.
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
-                    .fill(C.ambar.opacity(destacado == m.id ? 0.28 : 0))
+                    // La de ahora, fuerte; las otras, apenas teñidas, para
+                    // ver de un vistazo cuántas hay y dónde caen sin que la
+                    // conversación se vuelva un semáforo.
+                    .fill(C.ambar.opacity(
+                        destacado == m.id ? 0.28 : (coincidencias.contains(m.id) ? 0.1 : 0)))
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 14)
