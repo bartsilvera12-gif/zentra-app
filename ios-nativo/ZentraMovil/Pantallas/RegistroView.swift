@@ -444,6 +444,10 @@ struct CampoLogin: View {
     var marcador: String = ""
     var teclado: UIKeyboardType = .default
     var secreto = false
+    /// La contraseña a la vista. Arranca tapada: el ojito es para revisar lo
+    /// escrito, no el estado normal del campo.
+    @State private var verClave = false
+    @FocusState private var enfocado: Bool
 
     init(_ etiqueta: String, _ texto: Binding<String>, marcador: String = "",
          teclado: UIKeyboardType = .default, secreto: Bool = false) {
@@ -459,19 +463,51 @@ struct CampoLogin: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Group {
-                if secreto { SecureField(marcador, text: $texto) }
-                else {
+                if secreto, verClave {
+                    TextField(marcador, text: $texto)
+                        .textInputAutocapitalization(.never)
+                } else if secreto {
+                    SecureField(marcador, text: $texto)
+                } else {
                     TextField(marcador, text: $texto)
                         .keyboardType(teclado)
                         .textInputAutocapitalization(teclado == .emailAddress ? .never : .words)
                 }
             }
             .autocorrectionDisabled()
+            .focused($enfocado)
             // 16pt: por debajo, iOS hace zoom al enfocar y la pantalla salta.
             .font(.system(size: 16))
-            .padding(.horizontal, 14).frame(height: 46)
+            .padding(.horizontal, 14)
+            // Lugar para el ojito, para que la contraseña no le pase por debajo.
+            .padding(.trailing, secreto ? 34 : 0)
+            .frame(height: 46)
             .background(.white, in: .rect(cornerRadius: 12))
             .overlay { RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#d6dbe3")) }
+            // Acá importa el doble: son dos campos que tienen que coincidir, y
+            // sin ver lo escrito el "no coinciden" no dice cuál de los dos está
+            // mal.
+            .overlay(alignment: .trailing) {
+                if secreto {
+                    Button {
+                        verClave.toggle()
+                        // El foco se devuelve en el ciclo siguiente, no acá.
+                        // Cambiar de SecureField a TextField destruye el campo
+                        // y crea otro: pedirle el foco al que todavía se está
+                        // yendo no hace nada y el teclado se cierra en el medio
+                        // de escribir. Un tick después el campo nuevo ya existe.
+                        DispatchQueue.main.async { enfocado = true }
+                    } label: {
+                        Image(systemName: verClave ? "eye.slash" : "eye")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color(hex: "#65707f"))
+                            .frame(width: 44, height: 46)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(verClave ? "Ocultar la contraseña" : "Ver la contraseña")
+                }
+            }
         }
     }
 }

@@ -17,6 +17,9 @@ struct LoginView: View {
     @State private var registro = false
     @State private var recupero = false
     @FocusState private var foco: Campo?
+    /// La contraseña a la vista. Arranca tapada, como corresponde: el ojito
+    /// es para revisar lo que uno escribió, no el estado normal del campo.
+    @State private var verClave = false
 
     private enum Campo { case usuario, clave, codigo }
 
@@ -203,7 +206,10 @@ struct LoginView: View {
                 .foregroundStyle(Color(hex: "#65707f"))
 
             Group {
-                if secreto {
+                if secreto, verClave {
+                    TextField(marcador, text: texto)
+                        .textInputAutocapitalization(.never)
+                } else if secreto {
                     SecureField(marcador, text: texto)
                 } else {
                     TextField(marcador, text: texto)
@@ -217,10 +223,37 @@ struct LoginView: View {
             // hacen zoom solo al enfocar, y la pantalla salta.
             .font(.system(size: 16))
             .padding(.horizontal, 14)
+            // Lugar para el ojito, para que la contraseña no le pase por debajo.
+            .padding(.trailing, secreto ? 34 : 0)
             .frame(height: 46)
             .background(.white, in: .rect(cornerRadius: 12))
             .overlay {
                 RoundedRectangle(cornerRadius: 12).stroke(Color(hex: "#d6dbe3"))
+            }
+            // Ver lo que uno escribió. Una contraseña en puntitos se tipea mal
+            // y no hay forma de darse cuenta: se entra, falla, y uno no sabe si
+            // erró la contraseña o si la cuenta no existe. Más todavía en un
+            // teléfono, donde el teclado es chico y el autocorrector no ayuda.
+            .overlay(alignment: .trailing) {
+                if secreto {
+                    Button {
+                        verClave.toggle()
+                        // El foco se devuelve en el ciclo siguiente, no acá.
+                        // Cambiar de SecureField a TextField destruye el campo
+                        // y crea otro: pedirle el foco al que todavía se está
+                        // yendo no hace nada y el teclado se cierra en el medio
+                        // de escribir. Un tick después el campo nuevo ya existe.
+                        DispatchQueue.main.async { foco = campo }
+                    } label: {
+                        Image(systemName: verClave ? "eye.slash" : "eye")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Color(hex: "#65707f"))
+                            .frame(width: 44, height: 46)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(verClave ? "Ocultar la contraseña" : "Ver la contraseña")
+                }
             }
         }
     }
