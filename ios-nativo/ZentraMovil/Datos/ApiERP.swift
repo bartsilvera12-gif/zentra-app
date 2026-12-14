@@ -223,7 +223,14 @@ struct Perfil: Equatable {
 
 enum ApiError: LocalizedError {
     case sinApi
+    /// El teléfono no tiene internet.
     case sinRed
+    /// Hay internet, pero no se pudo abrir la conexión con el ERP.
+    case noLlego
+    /// La conexión se abrió y se cortó antes de que llegara la respuesta.
+    case cortada
+    /// La pantalla se fue, o algo canceló el pedido antes de terminar.
+    case cancelado
     /// El server esta, pero tardo mas de lo que esperamos.
     case tardo
     /// El usuario existe pero no está en ninguna cola de atención.
@@ -241,8 +248,34 @@ enum ApiError: LocalizedError {
     /// distintos. Hasta acá los dos decían "revisá tu conexión", que a quien
     /// tiene la conexión bien lo manda a mirar el teléfono mientras el
     /// problema está del otro lado.
+    ///
+    /// Separarlos no es cosmética: es la diferencia entre que alguien pierda la
+    /// tarde reiniciando el router y que nos avise a nosotros. Son cuatro
+    /// finales distintos y cada uno tiene su arreglo.
     static func deRed(_ e: Error) -> ApiError {
-        (e as? URLError)?.code == .timedOut ? .tardo : .sinRed
+        guard let u = e as? URLError else { return .sinRed }
+        switch u.code {
+        case .timedOut:
+            return .tardo
+        // El teléfono es el que está sin red: acá sí hay que mirar el wifi.
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+            return .sinRed
+        // Nunca llegamos a hablar con el ERP: no resuelve el nombre, no abre el
+        // puerto, o el certificado no cierra. Nada de esto lo arregla el usuario.
+        case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+             .secureConnectionFailed, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot, .appTransportSecurityRequiresSecureConnection:
+            return .noLlego
+        // Alguien canceló el pedido —se cerró la pantalla, se volvió atrás—, y
+        // eso no es una falla: decirle "revisá tu conexión" es mentirle.
+        case .cancelled:
+            return .cancelado
+        // Se abrió y se cayó a mitad de camino. Lo típico cuando el proxy corta
+        // la conexión en vez de contestar.
+        default:
+            return .cortada
+        }
     }
 
     var errorDescription: String? {
@@ -250,7 +283,13 @@ enum ApiError: LocalizedError {
         case .sinApi:
             "No hay API configurada para esta empresa. Revisá API_URL en Secretos.plist, o el campo apiUrl de esa empresa en el directorio."
         case .sinRed:
-            "No pudimos conectar. Revisá tu conexión e intentá de nuevo."
+            "Tu teléfono no tiene internet. Fijate el wifi o los datos móviles y probá de nuevo."
+        case .noLlego:
+            "No pudimos llegar al sistema de tu empresa. Tu conexión anda bien, así que el problema está del otro lado: probá de nuevo en un rato."
+        case .cortada:
+            "La conexión con el sistema de tu empresa se cortó antes de que llegara la respuesta. Probá de nuevo."
+        case .cancelado:
+            "El pedido se canceló antes de terminar. Probá de nuevo."
         case .tardo:
             // No es lo mismo que no haber llegado, y mandar a revisar la
             // conexión a alguien cuya conexión anda bien lo hace perder el

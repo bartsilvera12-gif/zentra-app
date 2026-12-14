@@ -142,7 +142,10 @@ actor Auth {
         do {
             (datos, resp) = try await URLSession.shared.data(for: req)
         } catch {
-            throw AuthError.sinRed
+            // El mismo reparto que el resto de la app: sin internet, no llegó,
+            // se cortó o lo cancelaron. Antes todo esto era "revisá tu conexión"
+            // también en la pantalla de entrar, que es justo donde más confunde.
+            throw ApiError.deRed(error)
         }
 
         let json = (try? JSONSerialization.jsonObject(with: datos)) as? [String: Any] ?? [:]
@@ -209,7 +212,6 @@ actor Auth {
 enum AuthError: LocalizedError {
     case sinInstalacion
     case sinSesion
-    case sinRed
     case rechazado(String)
 
     var errorDescription: String? {
@@ -217,7 +219,6 @@ enum AuthError: LocalizedError {
         case .sinInstalacion:
             "Esta instalación no tiene Supabase configurado. Revisá Secretos.plist o el directorio."
         case .sinSesion: "No hay sesión iniciada."
-        case .sinRed: "No pudimos conectar. Revisá tu conexión e intentá de nuevo."
         case .rechazado(let m): m
         }
     }
