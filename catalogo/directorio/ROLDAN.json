@@ -3,5 +3,5 @@
   "supabaseUrl": "https://api.neura.com.py",
   "anonKey": "__ANON_COMPARTIDA__",
   "apiUrl": "https://roldanehijos.neura.com.py",
-  "chat": false
+  "chat": true
 }
