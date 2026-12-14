@@ -369,15 +369,14 @@ struct ConversacionesView: View {
                 : "Probá con otro nombre.",
               encabezado: {
                   VStack(spacing: 10) {
-                      // El final mudo: todo parece bien —interruptor prendido,
-                      // permiso dado, token guardado— y no suena nada, porque el
-                      // ERP manda los avisos de chat por `agent_id` y este usuario
-                      // no tiene uno. Vale decirlo en vez de dejar que lo descubra.
+                      // El cartel de "no sos agente" se sacó a pedido: ocupaba
+                      // media pantalla arriba de la lista, todos los días, para
+                      // decir algo que se arregla una sola vez y del lado del
+                      // ERP. Lo que avisaba sigue siendo cierto —sin `agent_id`
+                      // el ERP no manda los avisos de chat—, así que si alguien
+                      // pregunta por qué no le suena, es por eso.
                       if let b = Planes.motivoBloqueo(.chatModulo, estado.contextoPlan()) {
                           Aviso(texto: b, bg: Tint.avisoBg, ink: Tint.avisoInk)
-                      } else if estado.esAgente == false {
-                          Aviso(texto: "No estás dado de alta como agente de conversaciones, así que los avisos de chat no te van a llegar aunque los tengas prendidos. Pedile a un administrador que te sume.",
-                                bg: Tint.avisoBg, ink: Tint.avisoInk)
                       }
 
                       ScrollView(.horizontal) {
