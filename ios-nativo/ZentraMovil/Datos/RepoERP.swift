@@ -1558,6 +1558,27 @@ enum RepoERP {
         return soloHora.string(from: d)
     }
 
+    /// Qué decir cuando un video llegó sin su archivo.
+    ///
+    /// Un video del canal QR entra en dos pasos: primero el mensaje, después los
+    /// bytes, que el puente baja de WhatsApp y sube aparte. Entre un paso y el
+    /// otro —y mientras el puente reintenta— el globo existe y el archivo no.
+    /// Hasta acá eso decía "Video" y nada más, exactamente igual que cuando la
+    /// descarga fracasó para siempre: dos finales opuestos con el mismo cartel,
+    /// y el asesor sin saber si esperar o reclamar.
+    ///
+    /// Se distinguen por el reloj porque es lo único que hay: el puente no avisa
+    /// cuando se rinde. Su cola de reintentos para un video llega a unos 23
+    /// minutos, así que antes de 30 el archivo todavía puede aparecer y darlo
+    /// por perdido sería mentir; pasados los 30 no viene más, y el único que
+    /// puede arreglarlo es el cliente mandándolo de nuevo.
+    static func avisoDeVideoFaltante(_ cuando: Date?) -> String {
+        if let cuando, Date().timeIntervalSince(cuando) < 30 * 60 {
+            return "El video se está descargando…"
+        }
+        return "El video no se pudo descargar. Pedile al cliente que lo mande de nuevo."
+    }
+
     private static func aMensaje(_ m: [String: Any]) -> Mensaje? {
         let tipo = (noVacio(m["message_type"]) ?? "text").lowercased()
         let mio = (m["from_me"] as? Bool) ?? false
@@ -1616,7 +1637,10 @@ enum RepoERP {
             else { base.texto = epigrafe.isEmpty ? "Foto" : epigrafe }
         } else if tipo.contains("video") {
             if let url { base.video = url; base.epigrafe = epigrafe }
-            else { base.texto = epigrafe.isEmpty ? "Video" : epigrafe }
+            else {
+                let aviso = avisoDeVideoFaltante(base.fecha)
+                base.texto = epigrafe.isEmpty ? aviso : epigrafe + "\n" + aviso
+            }
         } else if tipo.contains("audio") || tipo.contains("voice") {
             if let url { base.audio = url } else { base.texto = "Audio" }
         } else if tipo.contains("document") {
